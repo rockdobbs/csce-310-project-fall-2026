@@ -7,9 +7,25 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 
+import java.sql.DriverManager;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+
+import org.mindrot.jbcrypt.BCrypt;
+
 public class BasicHttpServer {
 
   public static void main(String[] args) throws IOException {
+
+    try {
+      Database.initialize();
+    } catch (SQLException error) {
+      System.err.println("Database initialization failed: " + error.getMessage());
+      return;
+    }
+
     HttpServer server = HttpServer.create(
         new InetSocketAddress(8080),
         0);
@@ -61,10 +77,29 @@ public class BasicHttpServer {
     String password = parts[1];
 
     // Temporary test account. We will replace this with MySQL.
-    if (username.equals("ryan") && password.equals("password123")) {
-      sendResponse(exchange, 200, "Login successful!");
-    } else {
-      sendResponse(exchange, 401, "Invalid username or password.");
+    String sql = "SELECT password_hash FROM users WHERE username = ?";
+
+    try (
+        Connection connection = Database.connect();
+        PreparedStatement statement = connection.prepareStatement(sql)) {
+      statement.setString(1, username);
+
+      try (ResultSet result = statement.executeQuery()) {
+        if (result.next()) {
+          String storedHash = result.getString("password_hash");
+
+          if (BCrypt.checkpw(password, storedHash)) {
+            sendResponse(exchange, 200, "Login successful!");
+            return;
+          }
+        }
+
+        sendResponse(exchange, 401, "Invalid username or password.");
+      }
+
+    } catch (SQLException error) {
+      System.err.println("Database error: " + error.getMessage());
+      sendResponse(exchange, 500, "Database error.");
     }
   }
 
